@@ -1,0 +1,328 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<title>CoC AI 跑团模拟器 V3</title>
+
+<style>
+body {
+  margin: 0;
+  font-family: system-ui, sans-serif;
+  background: #0b0f14;
+  color: #e6eef7;
+}
+
+/* 顶栏 */
+#topbar {
+  position: sticky;
+  top: 0;
+  display: flex;
+  justify-content: space-between;
+  padding: 10px;
+  background: #111826;
+  border-bottom: 1px solid #1f2a3a;
+  z-index: 10;
+}
+
+button {
+  background: #1d2a35;
+  color: white;
+  border: 1px solid #2c3e50;
+  padding: 8px 10px;
+  border-radius: 8px;
+}
+
+/* 主体布局 */
+#wrap {
+  display: flex;
+  flex-direction: column;
+  padding: 10px;
+  gap: 10px;
+}
+
+/* 状态栏 */
+#status {
+  background: #0f1621;
+  padding: 10px;
+  border-radius: 10px;
+  font-size: 12px;
+}
+
+/* 剧情窗口 */
+#log {
+  height: 45vh;
+  overflow-y: auto;
+  background: #0f1621;
+  padding: 10px;
+  border-radius: 10px;
+}
+
+/* 输入区 */
+#inputBox {
+  display: flex;
+  gap: 8px;
+}
+
+input {
+  flex: 1;
+  padding: 10px;
+  border-radius: 8px;
+  border: 1px solid #2c3e50;
+  background: #0f1621;
+  color: white;
+}
+
+/* 选项 */
+#choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.choice {
+  flex: 1 1 45%;
+  padding: 10px;
+}
+
+/* 地图 */
+#map {
+  height: 120px;
+  background: #0f1621;
+  border-radius: 10px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  opacity: 0.8;
+}
+
+/* 日志颜色 */
+.sys {
+  color: #8aa0b5;
+}
+.story {
+  color: #e6eef7;
+}
+.dice {
+  color: #ffd166;
+}
+</style>
+</head>
+
+<body>
+
+<div id="topbar">
+  <div>
+    <button onclick="toggleStatus()">📊 状态</button>
+  </div>
+  <div>
+    <button onclick="saveGame()">💾 存档</button>
+    <button onclick="loadGame()">📂 读档</button>
+  </div>
+</div>
+
+<div id="wrap">
+
+  <div id="status"></div>
+
+  <div id="map">🗺 地图（后续可扩展节点探索）</div>
+
+  <div id="log"></div>
+
+  <div id="choices"></div>
+
+  <div id="inputBox">
+    <input id="input" placeholder="输入行动..." />
+    <button onclick="act()">行动</button>
+  </div>
+
+</div>
+
+<script>
+
+/* =========================
+   🎮 游戏状态
+========================= */
+let state = load() || {
+  hp: 12,
+  san: 60,
+  location: "废弃医院走廊",
+  log: []
+}
+
+/* =========================
+   🧠 UI
+========================= */
+const logBox = document.getElementById("log")
+const statusBox = document.getElementById("status")
+
+function add(text, type="story") {
+  state.log.push({ text, type })
+
+  const div = document.createElement("div")
+  div.className = type
+  div.innerText = text
+
+  logBox.appendChild(div)
+  logBox.scrollTop = logBox.scrollHeight
+}
+
+function renderStatus() {
+  statusBox.innerHTML = `
+HP: ${state.hp} | SAN: ${state.san}<br/>
+地点: ${state.location}
+`
+}
+
+/* =========================
+   🎲 CoC骰子系统
+========================= */
+function d100() {
+  return Math.floor(Math.random() * 100) + 1
+}
+
+function check(skill) {
+  const r = d100()
+
+  if (r <= 5) return { r, result:"大成功" }
+  if (r <= skill) return { r, result:"成功" }
+  if (r >= 96) return { r, result:"大失败" }
+  return { r, result:"失败" }
+}
+
+/* =========================
+   🧠 AI叙事层（可替换Claude）
+========================= */
+async function AI(action, checkResult) {
+
+  // 👉 未来替换 Claude / OpenAI 在这里
+  // return fetch(...)
+
+  let text = ""
+
+  if (action.includes("门")) {
+    text = "你推开门，腐臭空气涌出。"
+  } else if (action.includes("检查")) {
+    text = checkResult?.result === "成功"
+      ? "你看到墙上刻着人形符号。"
+      : "你什么也没发现，但灯光闪烁了一下。"
+  } else {
+    text = "走廊深处传来缓慢脚步声。"
+  }
+
+  return {
+    narrative: text,
+    choices: [
+      "继续前进",
+      "检查环境",
+      "停下"
+    ]
+  }
+}
+
+/* =========================
+   🎮 行动系统
+========================= */
+async function act(choice) {
+
+  const action = choice || document.getElementById("input").value
+
+  add("你：" + action, "sys")
+
+  let resultCheck = null
+
+  if (action.includes("检查")) {
+    resultCheck = check(60)
+    add(`🎲 掷骰: ${resultCheck.r} → ${resultCheck.result}`, "dice")
+  }
+
+  const ai = await AI(action, resultCheck)
+
+  add(ai.narrative, "story")
+
+  renderChoices(ai.choices)
+
+  autoSave()
+
+  document.getElementById("input").value = ""
+}
+
+/* =========================
+   🎯 选项系统
+========================= */
+function renderChoices(list) {
+  const box = document.getElementById("choices")
+  box.innerHTML = ""
+
+  list.forEach(c => {
+    const b = document.createElement("button")
+    b.className = "choice"
+    b.innerText = c
+    b.onclick = () => act(c)
+    box.appendChild(b)
+  })
+}
+
+/* =========================
+   💾 存档系统
+========================= */
+function saveGame() {
+  localStorage.setItem("coc_save_v3", JSON.stringify(state))
+  alert("已存档")
+}
+
+function loadGame() {
+  const data = localStorage.getItem("coc_save_v3")
+  if (data) {
+    state = JSON.parse(data)
+    refresh()
+    alert("已读档")
+  }
+}
+
+function autoSave() {
+  localStorage.setItem("coc_save_v3", JSON.stringify(state))
+}
+
+function load() {
+  const d = localStorage.getItem("coc_save_v3")
+  return d ? JSON.parse(d) : null
+}
+
+/* =========================
+   🧭 初始化
+========================= */
+function refresh() {
+  logBox.innerHTML = ""
+
+  state.log.forEach(l => {
+    const div = document.createElement("div")
+    div.className = l.type
+    div.innerText = l.text
+    logBox.appendChild(div)
+  })
+
+  renderStatus()
+
+  renderChoices([
+    "环顾四周",
+    "检查墙壁",
+    "向前走"
+  ])
+}
+
+/* 首次启动 */
+if (!state.log.length) {
+  add("你在废弃医院醒来，灯光忽明忽暗。")
+  renderChoices(["环顾四周", "检查墙壁", "向前走"])
+} else {
+  refresh()
+}
+
+renderStatus()
+
+</script>
+
+</body>
+</html>
